@@ -7,8 +7,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **BREAKING: Kontor sends take the recipient's public key, not an address.**
+  The `kor` and `kontor-nft` variants of `SendRequest` (and
+  `SendKontorTokenParams` / `SendKontorNftParams`) replace `toAddress` with
+  `toPublicKey`: the recipient's taproot internal x-only key as hex (64 chars,
+  or 66 compressed). A Bitcoin address is refused, as is a request still
+  carrying `toAddress`. See the fix below for why. Migration: pass the key the
+  recipient's receive screen shows, or
+  `kontorPublicKeyFromAddresses(signer.getAddresses())` for a wallet you hold.
+- `WithdrawForm` / `useWithdraw()` ask for the **recipient's Kontor public
+  key** on KOR and Kontor NFT withdrawals, validate it on the form, and show
+  the normalized key on the review step. `useWithdraw()` gains
+  `destinationHint` and `destinationDisplay`.
+- `WalletBalances` shows the wallet's **Kontor public key** wherever Kontor
+  assets are received: a row in the addresses list (where Kontor is
+  configured) and the KOR / Kontor NFT deposit modals, each with a copy
+  button. It no longer shows the Taproot address there.
+- CLI: `send --type kor|kontor-nft --to` takes the public key; `init` and
+  `balances` print the wallet's own on signet.
+
 ### Fixed
 
+- **KOR and Kontor NFTs sent to a Taproot address were stranded.** A send
+  derived the recipient from their P2TR address, which only carries the
+  BIP86-tweaked output key. Kontor identifies a wallet by its *internal* key,
+  the one it signs reveals with, and that key cannot be recovered from the
+  address. The asset was credited to a key its owner could not act as: visible
+  in their balance, but impossible to spend or to pay gas with. Recipients are
+  now named by public key end to end, so the credited key is the one the
+  recipient signs with. Balances already stranded on a tweaked key are not
+  moved by this change.
 - **No "Retry" after an uncertain Kontor publication.** When a Kontor write
   ended in `KontorPublicationUnresolvedError` (signed, sent, maybe already
   on-chain), the default result screens still offered Back and Retry, and both
@@ -26,6 +56,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `normalizeKontorRecipientKey(input)` and
+  `kontorPublicKeyFromAddresses(addresses)`, exported from the package root.
 - **`isUnresolved` on `useWithdraw`, `useSellOrder` / `useSellOrderForm` and
   `useSwapConfirmation`**, for hosts with their own result screen. When it is
   true, `goBack` does nothing (the form it reopens is one click away from

@@ -104,7 +104,7 @@ export const balancesCommand = defineCommand({
       const stored = requireKeystore(cli.homeDir);
       const uiNetwork = cli.networkOverride ?? stored.network;
       const cfg = getNetworkConfig(uiNetwork);
-      const addrs = walletAddresses(stored, cfg.sdkNetwork);
+      let addrs = walletAddresses(stored, cfg.sdkNetwork);
       const addressList = [addrs.p2wpkh, addrs.p2tr];
 
       // Kontor read needs the signer — unlock only when explicitly requested.
@@ -120,6 +120,9 @@ export const balancesCommand = defineCommand({
             mnemonicOptions: unlocked.mnemonicOptions,
           });
           kontor = await signedClient.getKontorHoldings();
+          // A keystore written before the key was recorded has no Kontor public
+          // key in the clear; the unlocked signer does.
+          addrs = { ...addrs, xOnlyPubkey: unlocked.addresses.xOnlyPubkey };
         }
       }
 
@@ -187,6 +190,14 @@ export const balancesCommand = defineCommand({
           const addrTable = makeTable(["Type", "Address"]);
           addrTable.push(["Segwit (p2wpkh)", addrs.p2wpkh]);
           addrTable.push(["Taproot (p2tr)", addrs.p2tr]);
+          // KOR and Kontor NFTs are received on this key, never on the Taproot
+          // address above — it is what a sender passes to `send --to`.
+          if (cfg.kontorNetwork) {
+            addrTable.push([
+              "Kontor public key",
+              addrs.xOnlyPubkey ?? pc.dim("run with --include-kontor to show it"),
+            ]);
+          }
           console.log(addrTable.toString());
 
           // Headline balances — BTC / XCP / KOR / ZELD, always shown ("0" when

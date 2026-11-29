@@ -87,7 +87,7 @@ export async function prepareSend(
       const { prepareKontorToken } = await import("./kontor.js");
       return prepareKontorToken(
         {
-          toAddress: request.toAddress,
+          toPublicKey: request.toPublicKey,
           amount: request.amount,
           satsPerVbyte: request.satsPerVbyte,
         },
@@ -101,7 +101,7 @@ export async function prepareSend(
         {
           contractAddress: request.contractAddress,
           nftId: request.nftId,
-          toAddress: request.toAddress,
+          toPublicKey: request.toPublicKey,
           satsPerVbyte: request.satsPerVbyte,
         },
         deps,

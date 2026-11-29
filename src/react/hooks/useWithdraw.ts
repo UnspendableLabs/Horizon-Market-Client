@@ -13,6 +13,7 @@ import {
   recoveredRevealTxid,
   unresolvedKontorPublication,
 } from "../../kontor/publication.js";
+import { normalizeKontorRecipientKey } from "../../kontor/recipient.js";
 import { usePrices } from "./usePrices.js";
 import { useAssets, type AssetOption } from "./useAssets.js";
 import { useFeeEstimates, type FeeEstimates } from "./useFeeEstimates.js";
@@ -52,7 +53,10 @@ function rateForOption(
 }
 
 export interface WithdrawFormValues {
-  /** Recipient address (bitcoin address, or P2TR for Kontor). */
+  /**
+   * Recipient: a Bitcoin address — or, for KOR / Kontor NFTs, the recipient's
+   * Kontor public key (hex), never an address.
+   */
   destination: string;
   /** Human amount for fungibles; ignored for ordinals / NFTs. */
   quantity: string;
@@ -89,10 +93,22 @@ export interface UseWithdrawResult {
   needsQuantity: boolean;
   /** Human-readable available balance for the target, or null. */
   availableDisplay: string | null;
-  /** Field label for the destination input (P2TR wording for Kontor). */
+  /** Field label for the destination input (public-key wording for Kontor). */
   destinationLabel: string;
-  /** Placeholder for the destination input ("tb1p…" for Kontor, else "bc1…"). */
+  /** Placeholder for the destination input. */
   destinationPlaceholder: string;
+  /**
+   * Helper line under the destination input, or null. Set for Kontor, whose
+   * recipient is a public key with no checksum: it tells the user to paste the
+   * key rather than type it, and that an address will not do.
+   */
+  destinationHint: string | null;
+  /**
+   * The destination as it will be used, for the review's "To" block: the
+   * normalized 64-hex key for Kontor (a pasted 66-hex compressed key is shown
+   * as the x-only key actually credited), the trimmed address otherwise.
+   */
+  destinationDisplay: string;
   /** Name + sub line for the review's "You're withdrawing" block. */
   withdrawingDisplay: { name: string; sub: string | null };
   /** Resolved network-fee view for the review step. */
@@ -251,6 +267,25 @@ function buildRequest(
   satsPerVbyte: number,
 ): SendRequest {
   const toAddress = destination.trim();
+  if (target.type === "kor" || target.type === "kontor-nft") {
+    // Validated here so a pasted address, a truncated key or a value that is
+    // not a curve point is refused on the form — before anything is composed.
+    const toPublicKey = normalizeKontorRecipientKey(toAddress);
+    if (target.type === "kontor-nft") {
+      return {
+        kind: "kontor-nft",
+        contractAddress: target.contractAddress,
+        nftId: target.nftId,
+        toPublicKey,
+        satsPerVbyte,
+      };
+    }
+    const trimmed = quantity.trim();
+    if (!trimmed || Number(trimmed) <= 0) {
+      throw new Error("Enter an amount greater than 0");
+    }
+    return { kind: "kor", toPublicKey, amount: trimmed, satsPerVbyte };
+  }
   if (!toAddress) throw new Error("Enter a destination address");
 
   switch (target.type) {
@@ -287,21 +322,17 @@ function buildRequest(
         toAddress,
         satsPerVbyte,
       };
-    case "kor": {
-      const trimmed = quantity.trim();
-      if (!trimmed || Number(trimmed) <= 0) {
-        throw new Error("Enter an amount greater than 0");
-      }
-      return { kind: "kor", toAddress, amount: trimmed, satsPerVbyte };
-    }
-    case "kontor-nft":
-      return {
-        kind: "kontor-nft",
-        contractAddress: target.contractAddress,
-        nftId: target.nftId,
-        toAddress,
-        satsPerVbyte,
-      };
+  }
+}
+
+/** The destination as it will be used — see `destinationDisplay`. */
+function destinationDisplayFor(isKontor: boolean, destination: string): string {
+  const trimmed = destination.trim();
+  if (!isKontor) return trimmed;
+  try {
+    return normalizeKontorRecipientKey(trimmed);
+  } catch {
+    return trimmed;
   }
 }
 
@@ -531,9 +562,19 @@ export function useWithdraw(options: UseWithdrawOptions): UseWithdrawResult {
   const availableDisplay = useMemo(() => availableFor(target), [target]);
 
   const destinationLabel = isKontor
-    ? "Recipient (P2TR address)"
+    ? "Recipient's Kontor public key"
     : "Destination address";
-  const destinationPlaceholder = isKontor ? "tb1p…" : "bc1…";
+  const destinationPlaceholder = isKontor
+    ? "Paste the 64-character key"
+    : "bc1…";
+  const destinationHint = isKontor
+    ? "Kontor assets go to a public key, not a Bitcoin address. Paste the key " +
+      "from the recipient's receive screen: a mistyped key cannot be detected."
+    : null;
+  const destinationDisplay = destinationDisplayFor(
+    isKontor,
+    formValues.destination,
+  );
   const withdrawingDisplay = targetDisplay(target, formValues.quantity);
   const submitDisabled =
     isPreparing ||
@@ -563,6 +604,8 @@ export function useWithdraw(options: UseWithdrawOptions): UseWithdrawResult {
     availableDisplay,
     destinationLabel,
     destinationPlaceholder,
+    destinationHint,
+    destinationDisplay,
     withdrawingDisplay,
     reviewFee,
     submitDisabled,

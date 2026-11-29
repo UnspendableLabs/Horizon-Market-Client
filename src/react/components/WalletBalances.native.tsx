@@ -32,6 +32,7 @@ import {
 } from "../internal/walletBalances.native.js";
 import {
   ACTION_LABEL,
+  KONTOR_PUBLIC_KEY_LABEL,
   assetActionVisibility,
   emptyGroupNotice,
   otherLabel,
@@ -247,7 +248,18 @@ function createSheet(theme: ResolvedTheme) {
 type Sheet = ReturnType<typeof createSheet>;
 
 /** Copies text to the clipboard, flashing a check for 1.5s. */
-function CopyButton({ value, sheet, color }: { value: string; sheet: Sheet; color: string }) {
+function CopyButton({
+  value,
+  sheet,
+  color,
+  what = "address",
+}: {
+  value: string;
+  sheet: Sheet;
+  color: string;
+  /** What is being copied, for assistive tech ("address", "public key"). */
+  what?: string;
+}) {
   const [copied, setCopied] = useState(false);
   const onCopy = () => {
     void Clipboard.setStringAsync(value)
@@ -258,7 +270,7 @@ function CopyButton({ value, sheet, color }: { value: string; sheet: Sheet; colo
       .catch(() => {});
   };
   return (
-    <Pressable onPress={onCopy} style={sheet.copyButton} accessibilityLabel="Copy address">
+    <Pressable onPress={onCopy} style={sheet.copyButton} accessibilityLabel={`Copy ${what}`}>
       {copied ? <CheckIcon size={14} color={color} /> : <CopyIcon size={14} color={color} />}
     </Pressable>
   );
@@ -357,14 +369,26 @@ function IconAction({
   );
 }
 
-function AddressRow({ label, address, sheet, color }: { label: string; address: string; sheet: Sheet; color: string }) {
+function AddressRow({
+  label,
+  address,
+  sheet,
+  color,
+  what,
+}: {
+  label: string;
+  address: string;
+  sheet: Sheet;
+  color: string;
+  what?: string;
+}) {
   return (
     <View style={sheet.addressRow}>
       <Text style={sheet.addressLabel}>{label}</Text>
       <Text style={sheet.addressValue} numberOfLines={1}>
         {truncate(address, 12, 8)}
       </Text>
-      <CopyButton value={address} sheet={sheet} color={color} />
+      <CopyButton value={address} sheet={sheet} color={color} what={what} />
     </View>
   );
 }
@@ -543,6 +567,7 @@ export function WalletBalances({
     refresh,
     usd,
     addresses,
+    kontorPublicKey,
     otherGroups,
     activeGroup,
     activeLabel,
@@ -581,6 +606,15 @@ export function WalletBalances({
             <AddressRow label="Segwit (P2WPKH)" address={addresses.p2wpkh} sheet={sheet} color={iconColor} />
             {addresses.p2tr ? (
               <AddressRow label="Taproot (P2TR)" address={addresses.p2tr} sheet={sheet} color={iconColor} />
+            ) : null}
+            {kontorPublicKey ? (
+              <AddressRow
+                label={KONTOR_PUBLIC_KEY_LABEL}
+                address={kontorPublicKey}
+                sheet={sheet}
+                color={iconColor}
+                what="public key"
+              />
             ) : null}
           </View>
         </View>
@@ -726,19 +760,23 @@ export function WalletBalances({
       >
         {deposit ? (
           <View style={{ gap: theme.spacing.md }}>
-            <Text style={sheet.depositHint}>
-              Send {deposit.symbol} from your exchange or preferred wallet to your{" "}
-              {deposit.label} address below.
-            </Text>
-            <View>
-              <Text style={sheet.depositLabel}>{deposit.label}</Text>
-              <View style={sheet.addressBox}>
-                <Text style={sheet.addressBoxText} numberOfLines={2}>
-                  {deposit.address}
-                </Text>
-                <CopyButton value={deposit.address} sheet={sheet} color={mutedColor} />
+            <Text style={sheet.depositHint}>{deposit.hint}</Text>
+            {deposit.value !== null ? (
+              <View>
+                <Text style={sheet.depositLabel}>{deposit.label}</Text>
+                <View style={sheet.addressBox}>
+                  <Text style={sheet.addressBoxText} numberOfLines={2}>
+                    {deposit.value}
+                  </Text>
+                  <CopyButton
+                    value={deposit.value}
+                    sheet={sheet}
+                    color={mutedColor}
+                    what={deposit.kind === "address" ? "address" : "public key"}
+                  />
+                </View>
               </View>
-            </View>
+            ) : null}
           </View>
         ) : null}
       </Modal>
