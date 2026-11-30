@@ -28,6 +28,8 @@ import { prepareKontorToken, prepareKontorNft } from "./kontor.js";
 import { assertKontorRuntime } from "../kontor/runtime.js";
 
 const deps = { network: "testnet" } as unknown as SendDeps;
+/** A Kontor recipient is a public key (the dispatcher passes it through as is). */
+const RECIPIENT_KEY = "ab".repeat(32);
 
 function fakePrepared(overrides?: Partial<PreparedSend>): PreparedSend {
   return {
@@ -144,7 +146,7 @@ describe("prepareSend dispatch", () => {
     vi.mocked(prepareKontorToken).mockResolvedValue(prepared);
     const req: SendRequest = {
       kind: "kor",
-      toAddress: "tb1pdest",
+      toPublicKey: RECIPIENT_KEY,
       amount: "100.5",
       satsPerVbyte: 1,
     };
@@ -154,7 +156,7 @@ describe("prepareSend dispatch", () => {
     expect(result).toBe(prepared);
     expect(assertKontorRuntime).toHaveBeenCalledTimes(1);
     expect(prepareKontorToken).toHaveBeenCalledWith(
-      { toAddress: "tb1pdest", amount: "100.5", satsPerVbyte: 1 },
+      { toPublicKey: RECIPIENT_KEY, amount: "100.5", satsPerVbyte: 1 },
       deps,
     );
   });
@@ -166,7 +168,7 @@ describe("prepareSend dispatch", () => {
       kind: "kontor-nft",
       contractAddress: "C1",
       nftId: "7",
-      toAddress: "tb1pdest",
+      toPublicKey: RECIPIENT_KEY,
       satsPerVbyte: 4,
     };
 
@@ -178,7 +180,7 @@ describe("prepareSend dispatch", () => {
       {
         contractAddress: "C1",
         nftId: "7",
-        toAddress: "tb1pdest",
+        toPublicKey: RECIPIENT_KEY,
         satsPerVbyte: 4,
       },
       deps,
@@ -190,7 +192,7 @@ describe("prepareSend dispatch", () => {
       throw new Error("Kontor is unavailable in this environment");
     });
     await expect(
-      prepareSend({ kind: "kor", toAddress: "tb1pdest", amount: "1" }, deps),
+      prepareSend({ kind: "kor", toPublicKey: RECIPIENT_KEY, amount: "1" }, deps),
     ).rejects.toThrow(/unavailable/);
     expect(prepareKontorToken).not.toHaveBeenCalled();
   });
@@ -201,7 +203,7 @@ describe("prepareSend dispatch", () => {
     });
     await expect(
       prepareSend(
-        { kind: "kontor-nft", contractAddress: "C1", nftId: "7", toAddress: "tb1pdest" },
+        { kind: "kontor-nft", contractAddress: "C1", nftId: "7", toPublicKey: RECIPIENT_KEY },
         deps,
       ),
     ).rejects.toThrow(/unavailable/);

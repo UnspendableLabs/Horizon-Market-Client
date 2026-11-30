@@ -206,6 +206,9 @@ export function WithdrawForm({
             className={classNames?.input}
             style={ws.input}
           />
+          {w.destinationHint && (
+            <span style={ws.mutedText}>{w.destinationHint}</span>
+          )}
         </label>
         {w.needsQuantity && (
           <label className={classNames?.label} style={ws.label}>
@@ -296,8 +299,10 @@ export function WithdrawForm({
 
         {/* To */}
         <div style={ws.reviewSection}>
-          <span style={ws.reviewSectionLabel}>To</span>
-          <span style={monoValue}>{w.formValues.destination}</span>
+          <span style={ws.reviewSectionLabel}>
+            {w.isKontor ? "To public key" : "To"}
+          </span>
+          <span style={monoValue}>{w.destinationDisplay}</span>
         </div>
 
         {/* Network fee — exact for the Bitcoin family, estimated for Kontor */}

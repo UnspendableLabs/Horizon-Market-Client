@@ -143,6 +143,9 @@ export const initCommand = defineCommand({
           console.log(pc.bold(`    ${mnemonic}\n`));
           console.log(kv("Segwit (p2wpkh)", addresses.p2wpkh));
           console.log(kv("Taproot (p2tr)", addresses.p2tr));
+          if (cfg.kontorNetwork && addresses.xOnlyPubkey) {
+            console.log(kv("Kontor public key", addresses.xOnlyPubkey));
+          }
         },
       };
     });

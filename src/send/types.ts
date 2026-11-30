@@ -16,8 +16,11 @@ export type SendNetwork = "mainnet" | "testnet";
  *
  * `fromAddress` is the holding address of the asset (P2WPKH or P2TR) — the send
  * spends from it. BTC omits it: the composer funds from the signer's own
- * P2WPKH + P2TR addresses. Kontor uses `toAddress` as a P2TR address from which
- * the recipient holder ref is derived.
+ * P2WPKH + P2TR addresses.
+ *
+ * Kontor sends (`kor`, `kontor-nft`) have no `toAddress`: the recipient is named
+ * by `toPublicKey`, their taproot internal x-only key. A Bitcoin address cannot
+ * stand in for it — see `kontor/recipient.ts`.
  */
 export type SendRequest =
   | {
@@ -54,8 +57,11 @@ export type SendRequest =
     }
   | {
       kind: "kor";
-      /** Recipient P2TR address; the holder ref is derived from it. */
-      toAddress: string;
+      /**
+       * Recipient's Kontor public key (hex: 64 chars x-only, or 66 compressed).
+       * NOT a Bitcoin address.
+       */
+      toPublicKey: string;
       /** KOR amount as a decimal string (e.g. "100.5"). */
       amount: string;
       satsPerVbyte?: number;
@@ -64,8 +70,11 @@ export type SendRequest =
       kind: "kontor-nft";
       contractAddress: string;
       nftId: string;
-      /** Recipient P2TR address; the holder ref is derived from it. */
-      toAddress: string;
+      /**
+       * Recipient's Kontor public key (hex: 64 chars x-only, or 66 compressed).
+       * NOT a Bitcoin address.
+       */
+      toPublicKey: string;
       satsPerVbyte?: number;
     };
 

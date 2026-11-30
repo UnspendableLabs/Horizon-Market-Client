@@ -4,8 +4,8 @@ import type { SendDeps } from "./types.js";
 /**
  * Unit tests for the Kontor send composers (`prepareKontorToken`,
  * `sendKontorToken`, `prepareKontorNft`, `sendKontorNft`). Every Kontor
- * collaborator — session, funding, signing, contract bindings, holder decode,
- * and the SDK's `HolderRef` — is mocked, so these tests exercise the composer's
+ * collaborator — session, funding, signing, contract bindings and the SDK's
+ * `HolderRef` — is mocked (the recipient-key validation is the real one), so these tests exercise the composer's
  * own orchestration and guards (ctx/amount/nftId/contractAddress/recipient/p2tr)
  * in isolation, with no WASM, network, or real key material involved.
  */
@@ -34,7 +34,6 @@ const h = vi.hoisted(() => {
     transferNft,
     bindKontorNft,
     Decimal: { from: vi.fn((v: string) => ({ __decimal: v })) },
-    xOnlyFromTaprootAddress: vi.fn((_addr: string) => "ab".repeat(32)),
     HolderRef: { xOnlyPubkey: vi.fn(() => holderRefValue) },
   };
 });
@@ -49,9 +48,6 @@ vi.mock("../kontor/contracts.js", () => ({
   bindKontorNft: h.bindKontorNft,
   Decimal: h.Decimal,
 }));
-vi.mock("../kontor/holders.js", () => ({
-  xOnlyFromTaprootAddress: h.xOnlyFromTaprootAddress,
-}));
 vi.mock("@kontor/sdk", () => ({ HolderRef: h.HolderRef }));
 
 import {
@@ -64,7 +60,11 @@ import { makeKontorSubmissionError, makeSigner } from "../test-utils.js";
 import { KontorPublicationUnresolvedError } from "../kontor/publication.js";
 
 const TAPROOT = "tb1ptaproot";
-const RECIPIENT = "tb1precipient";
+// The recipient's Kontor public key: a BIP86 internal key (the BIP86 test
+// vector), and the address that only carries its tweaked output key.
+const RECIPIENT = "cc8a4bc64d897bddc5fbc2f670f7a8ba0b386779106cf1223c6fc5d7cd6fc115";
+const RECIPIENT_ADDRESS =
+  "bc1p5cyxnuxmeuwuvkwfem96lqzszd02n6xdcjrs20cac6yqjjwudpxqkedrcr";
 const INDEXER = "https://indexer.example";
 const chain = { name: "signet" };
 const btcNetwork = { name: "testnet-network" };
@@ -100,7 +100,6 @@ beforeEach(() => {
   h.transferNft.mockReturnValue({ submit: h.submitNft });
   h.bindKontorNft.mockReturnValue({ transfer: h.transferNft });
   h.Decimal.from.mockImplementation((v: string) => ({ __decimal: v }));
-  h.xOnlyFromTaprootAddress.mockReturnValue("ab".repeat(32));
   h.HolderRef.xOnlyPubkey.mockReturnValue(h.holderRefValue);
 });
 
@@ -108,15 +107,15 @@ describe("sendKontorToken", () => {
   it("composes, submits and returns the txid, closing the session", async () => {
     const deps = baseDeps();
     const result = await sendKontorToken(
-      { toAddress: RECIPIENT, amount: "100.5", satsPerVbyte: 3 },
+      { toPublicKey: RECIPIENT, amount: "100.5", satsPerVbyte: 3 },
       deps,
     );
 
     expect(result).toEqual({ txid: "token-txid" });
 
-    // Recipient holder derived from the P2TR address, then wrapped in a HolderRef.
-    expect(h.xOnlyFromTaprootAddress).toHaveBeenCalledWith(RECIPIENT);
-    expect(h.HolderRef.xOnlyPubkey).toHaveBeenCalledWith("ab".repeat(32));
+    // The recipient holder is the public key itself — never a key decoded
+    // from an address.
+    expect(h.HolderRef.xOnlyPubkey).toHaveBeenCalledWith(RECIPIENT);
 
     // Signing derived from the signer against the ctx chain (key stays local).
     expect(h.getKontorSigning).toHaveBeenCalledWith(deps.signer, chain);
@@ -152,7 +151,7 @@ describe("sendKontorToken", () => {
   it("closes the session even when submit rejects", async () => {
     h.submitToken.mockRejectedValueOnce(new Error("submit blew up"));
     await expect(
-      sendKontorToken({ toAddress: RECIPIENT, amount: "5" }, baseDeps()),
+      sendKontorToken({ toPublicKey: RECIPIENT, amount: "5" }, baseDeps()),
     ).rejects.toThrow(/submit blew up/);
     expect(h.sessionClose).toHaveBeenCalledTimes(1);
   });
@@ -166,7 +165,7 @@ describe("sendKontorToken", () => {
     h.submitToken.mockRejectedValueOnce(lost);
 
     await expect(
-      sendKontorToken({ toAddress: RECIPIENT, amount: "5" }, baseDeps()),
+      sendKontorToken({ toPublicKey: RECIPIENT, amount: "5" }, baseDeps()),
     ).resolves.toEqual({ txid: "reveal-txid" });
     expect(h.submitToken).toHaveBeenCalledTimes(1);
     expect(h.sessionClose).toHaveBeenCalledTimes(1);
@@ -179,7 +178,7 @@ describe("sendKontorToken", () => {
     h.submitToken.mockRejectedValueOnce(lost);
 
     const err = await sendKontorToken(
-      { toAddress: RECIPIENT, amount: "5" },
+      { toPublicKey: RECIPIENT, amount: "5" },
       baseDeps(),
     ).catch((e: unknown) => e);
 
@@ -194,7 +193,7 @@ describe("sendKontorToken", () => {
   it("throws when the Kontor context is missing", async () => {
     await expect(
       sendKontorToken(
-        { toAddress: RECIPIENT, amount: "5" },
+        { toPublicKey: RECIPIENT, amount: "5" },
         baseDeps({ kontorCtx: undefined }),
       ),
     ).rejects.toThrow(/signet/);
@@ -202,21 +201,47 @@ describe("sendKontorToken", () => {
 
   it("throws when the amount is missing", async () => {
     await expect(
-      sendKontorToken({ toAddress: RECIPIENT, amount: "" }, baseDeps()),
+      sendKontorToken({ toPublicKey: RECIPIENT, amount: "" }, baseDeps()),
     ).rejects.toThrow(/KOR amount is required/);
   });
 
-  it("throws when the recipient is not a taproot address", async () => {
-    h.xOnlyFromTaprootAddress.mockReturnValueOnce(null as unknown as string);
+  it("refuses a Bitcoin address as the recipient, before opening a session", async () => {
+    // The address only carries the tweaked output key: crediting it strands
+    // the KOR. Nothing may be decoded from it, and nothing may be signed.
     await expect(
-      sendKontorToken({ toAddress: "bc1qnope", amount: "5" }, baseDeps()),
-    ).rejects.toThrow(/taproot \(P2TR\) address/);
+      sendKontorToken(
+        { toPublicKey: RECIPIENT_ADDRESS, amount: "5" },
+        baseDeps(),
+      ),
+    ).rejects.toThrow(/Bitcoin address.*public key/);
+    expect(h.HolderRef.xOnlyPubkey).not.toHaveBeenCalled();
+    expect(h.makeKontorSession).not.toHaveBeenCalled();
+  });
+
+  it("refuses a request that still carries the old `toAddress` field", async () => {
+    await expect(
+      sendKontorToken(
+        { toAddress: RECIPIENT_ADDRESS, amount: "5" } as unknown as Parameters<
+          typeof sendKontorToken
+        >[0],
+        baseDeps(),
+      ),
+    ).rejects.toThrow(/recipient's Kontor public key/);
+    expect(h.makeKontorSession).not.toHaveBeenCalled();
+  });
+
+  it("credits the x-only key of a 66-hex compressed recipient key", async () => {
+    await sendKontorToken(
+      { toPublicKey: `03${RECIPIENT.toUpperCase()}`, amount: "5" },
+      baseDeps(),
+    );
+    expect(h.HolderRef.xOnlyPubkey).toHaveBeenCalledWith(RECIPIENT);
   });
 
   it("throws when the signer has no P2TR address", async () => {
     await expect(
       sendKontorToken(
-        { toAddress: RECIPIENT, amount: "5" },
+        { toPublicKey: RECIPIENT, amount: "5" },
         baseDeps({ signer: makeSigner({ p2tr: undefined }) }),
       ),
     ).rejects.toThrow(/P2TR address on the signer/);
@@ -226,7 +251,7 @@ describe("sendKontorToken", () => {
 describe("prepareKontorToken", () => {
   it("returns a kor PreparedSend whose broadcast submits the transfer", async () => {
     const prepared = prepareKontorToken(
-      { toAddress: RECIPIENT, amount: "42" },
+      { toPublicKey: RECIPIENT, amount: "42" },
       baseDeps(),
     );
     expect(prepared.kind).toBe("kor");
@@ -243,7 +268,7 @@ describe("sendKontorNft", () => {
   const params = {
     contractAddress: "nft@307992.5",
     nftId: "nft-7",
-    toAddress: RECIPIENT,
+    toPublicKey: RECIPIENT,
     satsPerVbyte: 2,
   };
 
@@ -252,7 +277,7 @@ describe("sendKontorNft", () => {
     const result = await sendKontorNft(params, deps);
 
     expect(result).toEqual({ txid: "nft-txid" });
-    expect(h.xOnlyFromTaprootAddress).toHaveBeenCalledWith(RECIPIENT);
+    expect(h.HolderRef.xOnlyPubkey).toHaveBeenCalledWith(RECIPIENT);
     expect(h.getKontorSigning).toHaveBeenCalledWith(deps.signer, chain);
     expect(h.resolveKontorFunding).toHaveBeenCalledWith(
       http,
@@ -307,11 +332,12 @@ describe("sendKontorNft", () => {
     ).rejects.toThrow(/contractAddress is required/);
   });
 
-  it("throws when the recipient is not a taproot address", async () => {
-    h.xOnlyFromTaprootAddress.mockReturnValueOnce(null as unknown as string);
+  it("refuses a Bitcoin address as the recipient, before opening a session", async () => {
     await expect(
-      sendKontorNft({ ...params, toAddress: "bc1qnope" }, baseDeps()),
-    ).rejects.toThrow(/taproot \(P2TR\) address/);
+      sendKontorNft({ ...params, toPublicKey: RECIPIENT_ADDRESS }, baseDeps()),
+    ).rejects.toThrow(/Bitcoin address.*public key/);
+    expect(h.HolderRef.xOnlyPubkey).not.toHaveBeenCalled();
+    expect(h.makeKontorSession).not.toHaveBeenCalled();
   });
 
   it("throws when the signer has no P2TR address", async () => {
@@ -327,7 +353,7 @@ describe("prepareKontorNft", () => {
       {
         contractAddress: "nft@307992.5",
         nftId: "nft-7",
-        toAddress: RECIPIENT,
+        toPublicKey: RECIPIENT,
       },
       baseDeps(),
     );

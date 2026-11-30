@@ -108,6 +108,13 @@ function ordinalTarget(
   };
 }
 
+// A Kontor recipient is a public key (the BIP86 test vector's internal key),
+// never the address that carries its tweaked output key.
+const KONTOR_KEY =
+  "cc8a4bc64d897bddc5fbc2f670f7a8ba0b386779106cf1223c6fc5d7cd6fc115";
+const KONTOR_KEY_ADDRESS =
+  "bc1p5cyxnuxmeuwuvkwfem96lqzszd02n6xdcjrs20cac6yqjjwudpxqkedrcr";
+
 function korTarget(amount = "100.5"): WithdrawTarget {
   return { type: "kor", address: "bc1phold", amount };
 }
@@ -199,6 +206,7 @@ describe("useWithdraw", () => {
       expect(result.current.assetLabel).toBe("BTC");
       expect(result.current.destinationLabel).toBe("Destination address");
       expect(result.current.destinationPlaceholder).toBe("bc1…");
+      expect(result.current.destinationHint).toBeNull();
       expect(result.current.availableDisplay).toBe("1.23456789");
       // Initial review fee for BTC before composing: unknown.
       expect(result.current.reviewFee).toEqual({
@@ -272,15 +280,24 @@ describe("useWithdraw", () => {
       expect(short.result.current.assetLabel).toBe("short");
     });
 
-    it("uses P2TR wording and no quantity for Kontor NFT targets", () => {
+    it("asks for a public key, and no quantity, for Kontor NFT targets", () => {
       const { result } = renderHook(() => useWithdraw({ target: nftTarget("abc") }));
       expect(result.current.kind).toBe("kontor-nft");
       expect(result.current.isKontor).toBe(true);
       expect(result.current.needsQuantity).toBe(false);
       expect(result.current.assetLabel).toBe("abc");
       expect(result.current.availableDisplay).toBeNull();
-      expect(result.current.destinationLabel).toBe("Recipient (P2TR address)");
-      expect(result.current.destinationPlaceholder).toBe("tb1p…");
+      expect(result.current.destinationLabel).toBe(
+        "Recipient's Kontor public key",
+      );
+      expect(result.current.destinationPlaceholder).toBe(
+        "Paste the 64-character key",
+      );
+      // No checksum on a raw key: the form says to paste it, and that an
+      // address will not do.
+      expect(result.current.destinationHint).toMatch(
+        /public key, not a Bitcoin address.*Paste/,
+      );
       expect(result.current.withdrawingDisplay).toEqual({
         name: "NFT abc",
         sub: null,
@@ -479,7 +496,7 @@ describe("useWithdraw", () => {
     it("rejects an empty KOR amount", async () => {
       await expectError(
         korTarget(),
-        { destination: "bc1pdest", quantity: "   " },
+        { destination: KONTOR_KEY, quantity: "   " },
         "Enter an amount greater than 0",
       );
     });
@@ -487,8 +504,53 @@ describe("useWithdraw", () => {
     it("rejects a non-positive KOR amount", async () => {
       await expectError(
         korTarget(),
-        { destination: "bc1pdest", quantity: "0" },
+        { destination: KONTOR_KEY, quantity: "0" },
         "Enter an amount greater than 0",
+      );
+    });
+
+    // The pre-fix behaviour: the address was accepted and its tweaked output
+    // key credited, stranding the asset. It must now stop at the form.
+    const ADDRESS_REFUSED =
+      "This is a Bitcoin address. Kontor assets are sent to a public key: " +
+      "ask the recipient for the Kontor public key shown on their receive screen.";
+
+    it("rejects a Bitcoin address as a KOR recipient", async () => {
+      await expectError(
+        korTarget(),
+        { destination: KONTOR_KEY_ADDRESS, quantity: "1" },
+        ADDRESS_REFUSED,
+      );
+    });
+
+    it("rejects a Bitcoin address as a Kontor NFT recipient", async () => {
+      await expectError(
+        nftTarget(),
+        { destination: KONTOR_KEY_ADDRESS },
+        ADDRESS_REFUSED,
+      );
+    });
+
+    it("rejects a truncated or off-curve Kontor key", async () => {
+      await expectError(
+        korTarget(),
+        { destination: KONTOR_KEY.slice(0, 63), quantity: "1" },
+        "Not a Kontor public key. Expected 64 hexadecimal characters " +
+          "(or 66 starting with 02 or 03).",
+      );
+      await expectError(
+        korTarget(),
+        { destination: "11".repeat(32), quantity: "1" },
+        "This is not a valid public key. Copy it again from the recipient's " +
+          "receive screen instead of typing it.",
+      );
+    });
+
+    it("asks for the key, not an address, when a Kontor destination is empty", async () => {
+      await expectError(
+        nftTarget(),
+        { destination: "  " },
+        "Enter the recipient's Kontor public key",
       );
     });
 
@@ -632,11 +694,17 @@ describe("useWithdraw", () => {
       const prepareSend = vi.fn().mockResolvedValue(prepared);
       withPrepareSend(prepareSend);
       const { result } = renderHook(() => useWithdraw({ target: korTarget() }));
-      await reachConfirm(result, { destination: "bc1pdest", quantity: "10" });
+      // A compressed key, upper-cased, as a wallet might export it: the
+      // request and the review both carry the x-only key actually credited.
+      await reachConfirm(result, {
+        destination: `02${KONTOR_KEY.toUpperCase()}`,
+        quantity: "10",
+      });
       expect(prepareSend).toHaveBeenCalledWith(
-        { kind: "kor", toAddress: "bc1pdest", amount: "10", satsPerVbyte: 10 },
+        { kind: "kor", toPublicKey: KONTOR_KEY, amount: "10", satsPerVbyte: 10 },
         { protectedUtxoIds: [] },
       );
+      expect(result.current.destinationDisplay).toBe(KONTOR_KEY);
       expect(result.current.feeSats).toBeNull();
       // Kontor: review fee remains the estimate, not the composed fee.
       expect(result.current.reviewFee.exact).toBe(false);
@@ -648,13 +716,13 @@ describe("useWithdraw", () => {
       const prepareSend = vi.fn().mockResolvedValue(prepared);
       withPrepareSend(prepareSend);
       const { result } = renderHook(() => useWithdraw({ target: nftTarget("nft-9") }));
-      await reachConfirm(result, { destination: "bc1pdest" });
+      await reachConfirm(result, { destination: KONTOR_KEY });
       expect(prepareSend).toHaveBeenCalledWith(
         {
           kind: "kontor-nft",
           contractAddress: "0xcontract",
           nftId: "nft-9",
-          toAddress: "bc1pdest",
+          toPublicKey: KONTOR_KEY,
           satsPerVbyte: 10,
         },
         { protectedUtxoIds: [] },
@@ -886,7 +954,7 @@ describe("useWithdraw", () => {
         const { result } = renderHook(() =>
           useWithdraw({ target: korTarget(), onSuccess }),
         );
-        await reachConfirm(result, { destination: "tb1pdest", quantity: "1" });
+        await reachConfirm(result, { destination: KONTOR_KEY, quantity: "1" });
         await act(async () => {
           await result.current.confirmAndSend();
         });

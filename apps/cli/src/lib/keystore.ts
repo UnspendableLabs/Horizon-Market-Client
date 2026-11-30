@@ -23,10 +23,15 @@ export interface StoredKeystore {
   network: UiNetwork;
   /** BIP32 `account` index used at init (the hardened `<account>'` path level). */
   account: number;
-  /** p2wpkh (BIP84) + p2tr (BIP86) addresses per SDK network. */
+  /**
+   * p2wpkh (BIP84) + p2tr (BIP86) addresses per SDK network, plus the taproot
+   * internal x-only key — the wallet's Kontor public key, which is what a
+   * sender needs (not the p2tr address). The key is absent from keystores
+   * written before it was recorded; `balances --include-kontor` derives it.
+   */
   addresses: {
-    mainnet: { p2wpkh: string; p2tr: string };
-    testnet: { p2wpkh: string; p2tr: string };
+    mainnet: { p2wpkh: string; p2tr: string; xOnlyPubkey?: string };
+    testnet: { p2wpkh: string; p2tr: string; xOnlyPubkey?: string };
   };
   createdAt: string;
   /** Encrypted mnemonic blob (SDK `encryptKeystore` output). */

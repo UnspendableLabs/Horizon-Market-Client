@@ -21,6 +21,7 @@ import {
 } from "../internal/walletBalances.web.js";
 import {
   ACTION_LABEL,
+  KONTOR_PUBLIC_KEY_LABEL,
   assetActionVisibility,
   emptyGroupNotice,
   otherLabel,
@@ -601,8 +602,8 @@ function IconAction({
   );
 }
 
-/** Copies an address to the clipboard, flashing a check for 1.5s. */
-function CopyButton({ value }: { value: string }) {
+/** Copies an address (or key) to the clipboard, flashing a check for 1.5s. */
+function CopyButton({ value, what = "address" }: { value: string; what?: string }) {
   const [copied, setCopied] = useState(false);
   const handleCopy = () => {
     navigator.clipboard
@@ -617,8 +618,8 @@ function CopyButton({ value }: { value: string }) {
     <button
       type="button"
       onClick={handleCopy}
-      title={copied ? "Copied" : "Copy address"}
-      aria-label={copied ? "Copied" : "Copy address"}
+      title={copied ? "Copied" : `Copy ${what}`}
+      aria-label={copied ? "Copied" : `Copy ${what}`}
       style={copyButton}
     >
       {copied ? <CheckIcon size={14} /> : <CopyIcon size={14} />}
@@ -626,15 +627,23 @@ function CopyButton({ value }: { value: string }) {
   );
 }
 
-/** One receiving address: label · truncated value · copy-to-clipboard button. */
-function AddressRow({ label, address }: { label: string; address: string }) {
+/** One receiving address or key: label · truncated value · copy-to-clipboard button. */
+function AddressRow({
+  label,
+  address,
+  what,
+}: {
+  label: string;
+  address: string;
+  what?: string;
+}) {
   return (
     <div style={addressRow}>
       <span style={addressRowLabel}>{label}</span>
       <span style={addressRowValue} title={address}>
         {truncate(address, 12, 8)}
       </span>
-      <CopyButton value={address} />
+      <CopyButton value={address} what={what} />
     </div>
   );
 }
@@ -712,8 +721,9 @@ function OtherAssetTile({
  * BTC is shown large at the top (Deposit / Withdraw); the XCP / KOR / ZELD
  * headline tokens each get a row with Deposit / Withdraw / Sell; and every other
  * holding is a swap-list-style tile carrying compact icon actions, grouped by
- * kind (Counterparty · Kontor · Ordinals). "Deposit" opens a modal with the
- * receiving address (Taproot for ordinals, Segwit otherwise); "Sell" opens the
+ * kind (Counterparty · Kontor · Ordinals). "Deposit" opens a modal with what to
+ * receive on (the Kontor public key for KOR / Kontor NFTs, the Taproot address
+ * for ordinals, Segwit otherwise); "Sell" opens the
  * sell-order flow with the asset pre-selected; "Withdraw" is a placeholder.
  */
 export function WalletBalances({
@@ -737,6 +747,7 @@ export function WalletBalances({
     refresh,
     usd,
     addresses,
+    kontorPublicKey,
     otherGroups,
     activeGroup,
     activeLabel,
@@ -787,6 +798,13 @@ export function WalletBalances({
             <AddressRow label="Segwit (P2WPKH)" address={addresses.p2wpkh} />
             {addresses.p2tr && (
               <AddressRow label="Taproot (P2TR)" address={addresses.p2tr} />
+            )}
+            {kontorPublicKey && (
+              <AddressRow
+                label={KONTOR_PUBLIC_KEY_LABEL}
+                address={kontorPublicKey}
+                what="public key"
+              />
             )}
           </div>
         </div>
@@ -928,17 +946,19 @@ export function WalletBalances({
       >
         {deposit && (
           <div style={depositBody}>
-            <p style={depositHint}>
-              Send {deposit.symbol} from your exchange or preferred wallet to
-              your {deposit.label} address below.
-            </p>
-            <div style={ws.label}>
-              <span>{deposit.label}</span>
-              <div style={addressBox}>
-                <span style={addressText}>{deposit.address}</span>
-                <CopyButton value={deposit.address} />
+            <p style={depositHint}>{deposit.hint}</p>
+            {deposit.value !== null && (
+              <div style={ws.label}>
+                <span>{deposit.label}</span>
+                <div style={addressBox}>
+                  <span style={addressText}>{deposit.value}</span>
+                  <CopyButton
+                    value={deposit.value}
+                    what={deposit.kind === "address" ? "address" : "public key"}
+                  />
+                </div>
               </div>
-            </div>
+            )}
           </div>
         )}
       </Modal>

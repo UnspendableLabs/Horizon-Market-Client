@@ -116,8 +116,15 @@ Enabled by `--json` **or** whenever stdout is not a TTY (pipes, CI). In this mod
   phrase by default — pass `--words 12` if the wallet must also be importable
   into 12-word-only wallets (Horizon Wallet, XVerse).
 - Address routing per asset mirrors the SDK's `depositTargetFor`:
-  ordinal / Kontor-NFT / KOR → Taproot; BTC / Counterparty / ZELD → Segwit.
-  Kontor/KOR sign with the BIP86 (Taproot) key.
+  ordinal → Taproot; BTC / Counterparty / ZELD → Segwit. Kontor/KOR sign with
+  the BIP86 (Taproot) key.
+- **Kontor recipients are public keys, not addresses.** KOR and Kontor NFTs are
+  received on the wallet's *Kontor public key* (the Taproot internal x-only
+  key, 64 hex), which `init` and `balances` print on signet. `send --type kor`
+  / `--type kontor-nft` take that key in `--to` and refuse a Bitcoin address:
+  the Taproot address only carries the tweaked output key, and KOR credited to
+  it cannot be spent. The key has no checksum, so copy and paste it. A keystore
+  created before the key was recorded shows it with `balances --include-kontor`.
 - **BIP39 passphrase** — not stored. If you created the wallet with
   `--passphrase`, supply it again on every command that unlocks the keystore
   (writes, and `balances --include-kontor`) via `--passphrase` or

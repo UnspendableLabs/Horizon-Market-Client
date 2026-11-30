@@ -3,7 +3,7 @@ import { makeKontorSession } from "../kontor/session.js";
 import { resolveKontorFunding } from "../kontor/funding.js";
 import { getKontorSigning } from "../kontor/signing.js";
 import { bindKontorToken, bindKontorNft, Decimal } from "../kontor/contracts.js";
-import { xOnlyFromTaprootAddress } from "../kontor/holders.js";
+import { normalizeKontorRecipientKey } from "../kontor/recipient.js";
 import {
   recoveredRevealTxid,
   settleKontorPublication,
@@ -12,8 +12,11 @@ import type { KontorContext } from "../kontor/context.js";
 import type { PreparedSend, SendDeps, SendResult } from "./types.js";
 
 export interface SendKontorTokenParams {
-  /** Recipient P2TR address; the holder ref is derived from it. */
-  toAddress: string;
+  /**
+   * Recipient's Kontor public key: their taproot internal x-only key, as hex
+   * (64 chars, or 66 compressed). NOT a Bitcoin address.
+   */
+  toPublicKey: string;
   /** KOR amount as a decimal string (e.g. "100.5"). */
   amount: string;
   satsPerVbyte?: number;
@@ -22,25 +25,25 @@ export interface SendKontorTokenParams {
 export interface SendKontorNftParams {
   contractAddress: string;
   nftId: string;
-  /** Recipient P2TR address; the holder ref is derived from it. */
-  toAddress: string;
+  /**
+   * Recipient's Kontor public key: their taproot internal x-only key, as hex
+   * (64 chars, or 66 compressed). NOT a Bitcoin address.
+   */
+  toPublicKey: string;
   satsPerVbyte?: number;
 }
 
 /**
- * Resolve the recipient holder ref from a P2TR address.
+ * The recipient's holder ref, from their public key.
  *
- * Per the wallet convention, a Kontor recipient is addressed by their taproot
- * (P2TR) address; the holder ref is its bech32m-tweaked x-only output key — the
- * same candidate the client already reads balances against (see
- * `kontor/holders.ts`).
+ * Kontor identifies a wallet by its taproot INTERNAL key, which a P2TR address
+ * does not carry (it only has the tweaked output key). Deriving the holder from
+ * an address credited a key its owner cannot sign Kontor reveals with, so the
+ * recipient is named by public key and an address is refused outright — see
+ * `kontor/recipient.ts`.
  */
-function recipientHolder(toAddress: string): HolderRef {
-  const xOnly = xOnlyFromTaprootAddress(toAddress);
-  if (!xOnly) {
-    throw new Error("Kontor recipient must be a taproot (P2TR) address");
-  }
-  return HolderRef.xOnlyPubkey(xOnly);
+function recipientHolder(toPublicKey: string): HolderRef {
+  return HolderRef.xOnlyPubkey(normalizeKontorRecipientKey(toPublicKey));
 }
 
 function requireKontorCtx(deps: SendDeps): KontorContext {
@@ -76,7 +79,7 @@ export async function sendKontorToken(
 ): Promise<SendResult> {
   const ctx = requireKontorCtx(deps);
   if (!params.amount) throw new Error("KOR amount is required");
-  const dst = recipientHolder(params.toAddress);
+  const dst = recipientHolder(params.toPublicKey);
 
   const taproot = deps.signer.getAddresses().p2tr;
   if (!taproot) {
@@ -133,7 +136,7 @@ export async function sendKontorNft(
   const ctx = requireKontorCtx(deps);
   if (!params.nftId) throw new Error("nftId is required");
   if (!params.contractAddress) throw new Error("contractAddress is required");
-  const dst = recipientHolder(params.toAddress);
+  const dst = recipientHolder(params.toPublicKey);
 
   const taproot = deps.signer.getAddresses().p2tr;
   if (!taproot) {

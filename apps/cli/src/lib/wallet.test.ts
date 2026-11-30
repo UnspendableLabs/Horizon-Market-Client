@@ -18,10 +18,14 @@ const GOLDEN = {
   mainnet: {
     p2wpkh: "bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu",
     p2tr: "bc1p5cyxnuxmeuwuvkwfem96lqzszd02n6xdcjrs20cac6yqjjwudpxqkedrcr",
+    // The BIP86 vector's INTERNAL key: the wallet's Kontor public key. The
+    // p2tr address above carries its tweaked output key (a60869f0…), not this.
+    xOnlyPubkey: "cc8a4bc64d897bddc5fbc2f670f7a8ba0b386779106cf1223c6fc5d7cd6fc115",
   },
   testnet: {
     p2wpkh: "tb1q6rz28mcfaxtmd6v789l9rrlrusdprr9pqcpvkl",
     p2tr: "tb1p8wpt9v4frpf3tkn0srd97pksgsxc5hs52lafxwru9kgeephvs7rqlqt9zj",
+    xOnlyPubkey: "55355ca83c973f1d97ce0e3843c85d78905af16b4dc531bc488e57212d230116",
   },
 };
 
@@ -87,6 +91,25 @@ describe("init → unlock round-trip", () => {
     await initKeystore();
     const unlocked = await unlockWallet(requireKeystore(home), PASSWORD, "testnet", undefined);
     expect(unlocked.addresses).toEqual(GOLDEN.testnet);
+  });
+
+  it("unlocks a keystore written before the Kontor public key was recorded", async () => {
+    // Older keystores hold only the two addresses. They must still unlock, and
+    // the unlocked wallet must carry the key (it is what `balances` prints and
+    // what a sender needs — the stored p2tr address is not a substitute).
+    const stored = await initKeystore();
+    writeKeystore(home, {
+      ...stored,
+      addresses: {
+        mainnet: { p2wpkh: GOLDEN.mainnet.p2wpkh, p2tr: GOLDEN.mainnet.p2tr },
+        testnet: { p2wpkh: GOLDEN.testnet.p2wpkh, p2tr: GOLDEN.testnet.p2tr },
+      },
+    });
+    const old = requireKeystore(home);
+    expect(old.addresses.testnet.xOnlyPubkey).toBeUndefined();
+
+    const unlocked = await unlockWallet(old, PASSWORD, "testnet", undefined);
+    expect(unlocked.addresses.xOnlyPubkey).toBe(GOLDEN.testnet.xOnlyPubkey);
   });
 
   it("throws on the wrong password (GCM auth failure)", async () => {
