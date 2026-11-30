@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-11-30
+
+**Kontor assets go to a public key.** KOR and Kontor NFTs sent to a Taproot
+address were credited to a key the recipient could not act as: the address
+only carries the BIP86-tweaked output key, while Kontor identifies a wallet by
+the internal key it signs with. This release names Kontor recipients by public
+key end to end: a send takes the recipient's key and refuses an address, and
+every receive screen shows the wallet's own key with a copy button. It also
+stops offering "Retry" after an uncertain Kontor publication, where starting
+over could sign a second transfer of the same funds. Minor, not patch: the
+`kor` and `kontor-nft` send requests replace `toAddress` with `toPublicKey`.
+
 ### Changed
 
 - **BREAKING: Kontor sends take the recipient's public key, not an address.**
@@ -845,7 +857,8 @@ Initial public release.
 - Private keys never leave the client: write operations send only signed PSBTs, signed transactions, or BIP322 signatures to the API.
 - `decryptKeystore` rejects out-of-bounds scrypt parameters in imported keystores (memory/CPU DoS hardening).
 
-[Unreleased]: https://github.com/UnspendableLabs/Horizon-Market-Client/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/UnspendableLabs/Horizon-Market-Client/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/UnspendableLabs/Horizon-Market-Client/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/UnspendableLabs/Horizon-Market-Client/compare/v0.7.1...v0.8.0
 [0.7.1]: https://github.com/UnspendableLabs/Horizon-Market-Client/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/UnspendableLabs/Horizon-Market-Client/compare/v0.6.0...v0.7.0
