@@ -1,6 +1,9 @@
 import { defineCommand } from "citty";
 import pc from "picocolors";
-import type { SendRequest } from "@unspendablelabs/horizon-market-client";
+import {
+  normalizeKontorRecipientKey,
+  type SendRequest,
+} from "@unspendablelabs/horizon-market-client";
 import { globalArgs } from "../context.js";
 import { CliError, runCommand } from "../lib/output.js";
 import { getNetworkConfig, mempoolApiBase, mempoolTxUrl } from "../lib/networks.js";
@@ -34,7 +37,12 @@ export const sendCommand = defineCommand({
       description: "btc | counterparty | zeld | ordinal | kor | kontor-nft",
     },
     asset: { type: "string", description: "Asset name (counterparty)" },
-    to: { type: "string", required: true, description: "Recipient address (P2TR for kor / kontor-nft)" },
+    to: {
+      type: "string",
+      required: true,
+      description:
+        "Recipient: a Bitcoin address, or for kor / kontor-nft the recipient's Kontor public key (64 hex)",
+    },
     amount: { type: "string", description: "Amount for fungibles (btc / counterparty / zeld / kor)" },
     utxo: { type: "string", description: "Ordinal holding UTXO (txid:vout)" },
     inscription: { type: "string", description: "Ordinal inscription id (resolved to its UTXO)" },
@@ -48,12 +56,28 @@ export const sendCommand = defineCommand({
       if (!SEND_TYPES.includes(type)) throw new CliError(`Invalid --type "${type}"`, "BAD_TYPE");
       const toAddress = str(ctx.args.to);
       if (!toAddress) throw new CliError("--to <address> is required", "MISSING_TO");
+      const isKontor = type === "kor" || type === "kontor-nft";
+
+      // A Kontor recipient is a public key, never an address. Refuse anything
+      // else before unlocking: a raw key has no checksum, so this shape check
+      // is all that stands between a bad paste and a stranded asset.
+      let toPublicKey = "";
+      if (isKontor) {
+        try {
+          toPublicKey = normalizeKontorRecipientKey(toAddress);
+        } catch (err) {
+          throw new CliError(
+            `--to: ${err instanceof Error ? err.message : String(err)}`,
+            "BAD_RECIPIENT",
+          );
+        }
+      }
 
       const stored = requireKeystore(cli.homeDir);
       const cfg = getNetworkConfig(cli.networkOverride ?? stored.network);
 
       // Kontor is signet-only: fail before unlocking/prompting, mirroring `list`.
-      if ((type === "kor" || type === "kontor-nft") && cfg.kontorNetwork !== "signet") {
+      if (isKontor && cfg.kontorNetwork !== "signet") {
         throw new CliError(
           "Kontor is signet-only — pass --network signet to send KOR / Kontor NFTs.",
           "KONTOR_UNAVAILABLE",
@@ -125,15 +149,15 @@ export const sendCommand = defineCommand({
         if (!/^\d+(\.\d+)?$/.test(amount.trim())) {
           throw new CliError("--amount must be a positive decimal number of KOR", "BAD_AMOUNT");
         }
-        request = { kind: "kor", toAddress, amount, satsPerVbyte };
-        heading = `Send ${amount} KOR to ${toAddress}`;
+        request = { kind: "kor", toPublicKey, amount, satsPerVbyte };
+        heading = `Send ${amount} KOR to public key ${toPublicKey}`;
       } else {
         const nftId = str(ctx.args["nft-id"]);
         const nftContract = str(ctx.args["nft-contract"]) ?? cfg.kontorNftContractAddress;
         if (!nftId) throw new CliError("--nft-id is required for kontor-nft", "MISSING_NFT_ID");
         if (!nftContract) throw new CliError("--nft-contract is required for kontor-nft", "MISSING_NFT_CONTRACT");
-        request = { kind: "kontor-nft", contractAddress: nftContract, nftId, toAddress, satsPerVbyte };
-        heading = `Send NFT ${nftId} to ${toAddress}`;
+        request = { kind: "kontor-nft", contractAddress: nftContract, nftId, toPublicKey, satsPerVbyte };
+        heading = `Send NFT ${nftId} to public key ${toPublicKey}`;
       }
 
       // Exclude inscription UTXOs from plain-BTC funding (best-effort asset safety).

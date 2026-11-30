@@ -70,6 +70,13 @@ export type {
   KontorListingPreflightParams,
 } from "./kontor/preflight.js";
 export type { KontorListingFeePreview } from "./api/kontor.js";
+// A Kontor recipient is named by PUBLIC KEY, never by Bitcoin address: validate
+// one a user pasted (`toPublicKey` of a kor / kontor-nft send), and read the key
+// a wallet receives on — what a receive screen must show instead of an address.
+export {
+  normalizeKontorRecipientKey,
+  kontorPublicKeyFromAddresses,
+} from "./kontor/recipient.js";
 // The signet KOR faucet — the way out of the "no gas, so no way to get gas"
 // deadlock the pre-flights above report. `client.requestKontorFaucet()` is the
 // ergonomic form (it knows the wallet's key and the configured endpoint); this

@@ -7,6 +7,75 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-11-30
+
+**Kontor assets go to a public key.** KOR and Kontor NFTs sent to a Taproot
+address were credited to a key the recipient could not act as: the address
+only carries the BIP86-tweaked output key, while Kontor identifies a wallet by
+the internal key it signs with. This release names Kontor recipients by public
+key end to end: a send takes the recipient's key and refuses an address, and
+every receive screen shows the wallet's own key with a copy button. It also
+stops offering "Retry" after an uncertain Kontor publication, where starting
+over could sign a second transfer of the same funds. Minor, not patch: the
+`kor` and `kontor-nft` send requests replace `toAddress` with `toPublicKey`.
+
+### Changed
+
+- **BREAKING: Kontor sends take the recipient's public key, not an address.**
+  The `kor` and `kontor-nft` variants of `SendRequest` (and
+  `SendKontorTokenParams` / `SendKontorNftParams`) replace `toAddress` with
+  `toPublicKey`: the recipient's taproot internal x-only key as hex (64 chars,
+  or 66 compressed). A Bitcoin address is refused, as is a request still
+  carrying `toAddress`. See the fix below for why. Migration: pass the key the
+  recipient's receive screen shows, or
+  `kontorPublicKeyFromAddresses(signer.getAddresses())` for a wallet you hold.
+- `WithdrawForm` / `useWithdraw()` ask for the **recipient's Kontor public
+  key** on KOR and Kontor NFT withdrawals, validate it on the form, and show
+  the normalized key on the review step. `useWithdraw()` gains
+  `destinationHint` and `destinationDisplay`.
+- `WalletBalances` shows the wallet's **Kontor public key** wherever Kontor
+  assets are received: a row in the addresses list (where Kontor is
+  configured) and the KOR / Kontor NFT deposit modals, each with a copy
+  button. It no longer shows the Taproot address there.
+- CLI: `send --type kor|kontor-nft --to` takes the public key; `init` and
+  `balances` print the wallet's own on signet.
+
+### Fixed
+
+- **KOR and Kontor NFTs sent to a Taproot address were stranded.** A send
+  derived the recipient from their P2TR address, which only carries the
+  BIP86-tweaked output key. Kontor identifies a wallet by its *internal* key,
+  the one it signs reveals with, and that key cannot be recovered from the
+  address. The asset was credited to a key its owner could not act as: visible
+  in their balance, but impossible to spend or to pay gas with. Recipients are
+  now named by public key end to end, so the credited key is the one the
+  recipient signs with. Balances already stranded on a tweaked key are not
+  moved by this change.
+- **No "Retry" after an uncertain Kontor publication.** When a Kontor write
+  ended in `KontorPublicationUnresolvedError` (signed, sent, maybe already
+  on-chain), the default result screens still offered Back and Retry, and both
+  started the operation over. For a KOR or NFT withdraw from `WalletBalances`,
+  that composed and signed a second transfer, a second spend of the same funds
+  once the first one lands. For a listing, it signed a second attach. The
+  withdraw result now offers **Check again**, which re-sends the exact signed
+  package through the SDK's `recovery.retry()`: nothing is composed or signed
+  again, so Bitcoin cannot accept it twice. It turns into "Sent!" with the
+  reveal txid once every transaction is observed, and keeps the original
+  "do not send again" message while it still cannot tell. A listing, purchase
+  or delist that ends unresolved now offers only a way out (Close, or the
+  flow's completion button). Their recovery also has to record the result with
+  Horizon Market, which a re-check alone does not do.
+
+### Added
+
+- `normalizeKontorRecipientKey(input)` and
+  `kontorPublicKeyFromAddresses(addresses)`, exported from the package root.
+- **`isUnresolved` on `useWithdraw`, `useSellOrder` / `useSellOrderForm` and
+  `useSwapConfirmation`**, for hosts with their own result screen. When it is
+  true, `goBack` does nothing (the form it reopens is one click away from
+  signing again), and `retry` re-sends the same package for a withdraw and
+  does nothing for the other flows. Don't render a "Retry" for it.
+
 ## [0.8.0] - 2026-11-23
 
 **Kontor on the relaunched signet.** Kontor relaunched signet on a fresh
@@ -788,7 +857,8 @@ Initial public release.
 - Private keys never leave the client: write operations send only signed PSBTs, signed transactions, or BIP322 signatures to the API.
 - `decryptKeystore` rejects out-of-bounds scrypt parameters in imported keystores (memory/CPU DoS hardening).
 
-[Unreleased]: https://github.com/UnspendableLabs/Horizon-Market-Client/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/UnspendableLabs/Horizon-Market-Client/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/UnspendableLabs/Horizon-Market-Client/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/UnspendableLabs/Horizon-Market-Client/compare/v0.7.1...v0.8.0
 [0.7.1]: https://github.com/UnspendableLabs/Horizon-Market-Client/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/UnspendableLabs/Horizon-Market-Client/compare/v0.6.0...v0.7.0

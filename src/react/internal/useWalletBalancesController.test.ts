@@ -79,11 +79,22 @@ function makeSummary(o: Partial<WalletTokenSummary> = {}): WalletTokenSummary {
   };
 }
 
+// The wallet's Kontor public key: its taproot INTERNAL x-only key (the BIP86
+// test vector). `bc1pwallet` stands for the address carrying the tweaked key.
+const KONTOR_KEY =
+  "cc8a4bc64d897bddc5fbc2f670f7a8ba0b386779106cf1223c6fc5d7cd6fc115";
+const WALLET = {
+  p2wpkh: "bc1qwallet",
+  p2tr: "bc1pwallet",
+  publicKey: "02aa",
+  xOnlyPubkey: KONTOR_KEY,
+};
+
 describe("useWalletBalancesController", () => {
   beforeEach(() => {
     // Kontor configured so the full Counterparty/Kontor/Ordinals tab set is
     // exercised; the visibility test below covers the tab disappearing with it.
-    ctxRef.current = makeCtx({ kontorNetwork: "signet" });
+    ctxRef.current = makeCtx({ kontorNetwork: "signet", addresses: WALLET });
     summaryRef.current = makeSummary();
     pricesRef.current = { btcUsd: null, loading: false };
   });
@@ -256,20 +267,57 @@ describe("useWalletBalancesController", () => {
 
     expect(result.current.deposit).toEqual({
       symbol: "XCP",
+      kind: "address",
       label: "Segwit (P2WPKH)",
-      address: "bc1qwallet",
+      value: "bc1qwallet",
+      hint:
+        "Send XCP from your exchange or preferred wallet to your " +
+        "Segwit (P2WPKH) address below.",
     });
   });
 
-  it("opens a Taproot deposit for a Kontor symbol", () => {
+  it("opens a public-key deposit, not a Taproot address, for a Kontor symbol", () => {
     const { result } = renderHook(() => useWalletBalancesController());
     act(() => result.current.openDeposit("KOR", "kor"));
 
     expect(result.current.deposit).toEqual({
       symbol: "KOR",
-      label: "Taproot (P2TR)",
-      address: "bc1pwallet",
+      kind: "kontor-public-key",
+      label: "Kontor public key",
+      value: KONTOR_KEY,
+      hint:
+        "KOR is sent to a public key, not to a Bitcoin address. Give the " +
+        "sender the key below, and copy it instead of retyping it: a " +
+        "mistyped key cannot be detected.",
     });
+  });
+
+  it("shows no value for a Kontor deposit when the wallet exposes no taproot key", () => {
+    // Never the P2TR address as a stand-in: KOR sent there is stranded.
+    ctxRef.current = makeCtx({
+      kontorNetwork: "signet",
+      addresses: { p2wpkh: "bc1qwallet", p2tr: "bc1pwallet", publicKey: "02aa" },
+    });
+    const { result } = renderHook(() => useWalletBalancesController());
+    act(() => result.current.openDeposit("KOR", "kor"));
+
+    expect(result.current.deposit).toMatchObject({
+      kind: "kontor-public-key",
+      value: null,
+    });
+    expect(result.current.deposit?.hint).toMatch(
+      /did not share its Taproot public key/,
+    );
+    expect(result.current.kontorPublicKey).toBeNull();
+  });
+
+  it("lists the Kontor public key with the addresses only where Kontor is configured", () => {
+    const signet = renderHook(() => useWalletBalancesController());
+    expect(signet.result.current.kontorPublicKey).toBe(KONTOR_KEY);
+
+    ctxRef.current = makeCtx({ addresses: WALLET });
+    const mainnet = renderHook(() => useWalletBalancesController());
+    expect(mainnet.result.current.kontorPublicKey).toBeNull();
   });
 
   it("does not open a deposit while disconnected", () => {
@@ -293,7 +341,9 @@ describe("useWalletBalancesController", () => {
     act(() => result.current.openDepositForAsset(NFT));
     expect(result.current.deposit).toMatchObject({
       symbol: "NFT",
-      label: "Taproot (P2TR)",
+      kind: "kontor-public-key",
+      label: "Kontor public key",
+      value: KONTOR_KEY,
     });
   });
 
@@ -409,32 +459,57 @@ describe("useWalletBalancesController", () => {
 });
 
 describe("depositTargetFor", () => {
-  const addrs = { p2wpkh: "bc1qseg", p2tr: "bc1ptap" };
+  const addrs = { p2wpkh: "bc1qseg", p2tr: "bc1ptap", xOnlyPubkey: KONTOR_KEY };
 
-  it("routes Kontor/ordinal assets to Taproot", () => {
-    for (const type of ["ordinal", "kontor-nft", "kor"] as const) {
+  it("routes Kontor assets to the wallet's public key, never an address", () => {
+    for (const type of ["kontor-nft", "kor"] as const) {
       expect(depositTargetFor(type, addrs)).toEqual({
-        label: "Taproot (P2TR)",
-        address: "bc1ptap",
+        kind: "kontor-public-key",
+        label: "Kontor public key",
+        value: KONTOR_KEY,
       });
     }
   });
 
+  it("normalizes a compressed taproot key to the x-only key Kontor credits", () => {
+    expect(
+      depositTargetFor("kor", { ...addrs, xOnlyPubkey: `02${KONTOR_KEY}` }).value,
+    ).toBe(KONTOR_KEY);
+  });
+
+  it("has no Kontor value, rather than the Taproot address, without a key", () => {
+    expect(
+      depositTargetFor("kor", { p2wpkh: "bc1qseg", p2tr: "bc1ptap" }),
+    ).toEqual({
+      kind: "kontor-public-key",
+      label: "Kontor public key",
+      value: null,
+    });
+  });
+
+  it("routes ordinals to Taproot", () => {
+    expect(depositTargetFor("ordinal", addrs)).toEqual({
+      kind: "address",
+      label: "Taproot (P2TR)",
+      value: "bc1ptap",
+    });
+  });
+
   it("routes everything else to Segwit", () => {
-    expect(depositTargetFor("counterparty", addrs)).toEqual({
-      label: "Segwit (P2WPKH)",
-      address: "bc1qseg",
-    });
-    expect(depositTargetFor("btc", addrs)).toEqual({
-      label: "Segwit (P2WPKH)",
-      address: "bc1qseg",
-    });
+    for (const type of ["counterparty", "btc", "zeld"] as const) {
+      expect(depositTargetFor(type, addrs)).toEqual({
+        kind: "address",
+        label: "Segwit (P2WPKH)",
+        value: "bc1qseg",
+      });
+    }
   });
 
   it("falls back to Segwit address when Taproot is missing", () => {
     expect(depositTargetFor("ordinal", { p2wpkh: "bc1qonly" })).toEqual({
+      kind: "address",
       label: "Taproot (P2TR)",
-      address: "bc1qonly",
+      value: "bc1qonly",
     });
   });
 });

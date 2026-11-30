@@ -158,6 +158,9 @@ export function WithdrawForm({
             spellCheck={false}
             style={[common.input, stylesProp?.input]}
           />
+          {w.destinationHint ? (
+            <Text style={common.muted}>{w.destinationHint}</Text>
+          ) : null}
         </View>
 
         {w.needsQuantity ? (
@@ -241,8 +244,8 @@ export function WithdrawForm({
 
         {/* To */}
         <View style={sheet.section}>
-          <Text style={sheet.sectionLabel}>To</Text>
-          <Text style={sheet.monoValue}>{w.formValues.destination}</Text>
+          <Text style={sheet.sectionLabel}>{w.isKontor ? "To public key" : "To"}</Text>
+          <Text style={sheet.monoValue}>{w.destinationDisplay}</Text>
         </View>
 
         {/* Network fee */}
@@ -340,6 +343,9 @@ export function WithdrawForm({
         onComplete={w.reset}
         completeLabel="New withdrawal"
         onClose={onClose}
+        unresolved={w.isUnresolved}
+        onCheckAgain={w.retry}
+        checking={w.isSubmitting}
         sheet={common}
         styles={{
           button: stylesProp?.button,

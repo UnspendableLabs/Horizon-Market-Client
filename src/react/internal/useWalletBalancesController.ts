@@ -11,11 +11,15 @@ import {
   type WalletTokenSummary,
 } from "./useWalletTokenSummary.js";
 import { useProtocolVisibility } from "./useProtocolVisibility.js";
+import { kontorPublicKeyFromAddresses } from "../../kontor/recipient.js";
 
 /** The per-balance action affordances. */
 export type ActionKind = "deposit" | "withdraw" | "sell";
 
-/** Deposit picks the address a given asset is (or would be) received on. */
+/**
+ * Deposit picks what a given asset is (or would be) received on: a Bitcoin
+ * address, or — for Kontor — the wallet's public key.
+ */
 export type DepositType = AssetOption["type"] | "btc";
 
 /**
@@ -26,7 +30,7 @@ export type DepositType = AssetOption["type"] | "btc";
 export interface WalletDepositEvent {
   /** Human name of what's being received (e.g. "BTC", "XCP", "Ordinals"). */
   symbol: string;
-  /** Which address family the deposit resolves to. */
+  /** Which receive target (address family, or Kontor key) the deposit resolves to. */
   depositType: DepositType;
   /** The specific owned asset, when opened from a holding tile (else undefined). */
   asset?: AssetOption;
@@ -94,12 +98,52 @@ export function assetActionVisibility(
   };
 }
 
-export interface DepositInfo {
+/** What a deposit shows the user to hand to the sender. */
+export interface DepositTarget {
+  /**
+   * `address` — a Bitcoin address. `kontor-public-key` — the wallet's Kontor
+   * public key: Kontor assets are sent to a key, and an address would not do.
+   */
+  kind: "address" | "kontor-public-key";
+  /** Name of the value shown (e.g. "Segwit (P2WPKH)", "Kontor public key"). */
+  label: string;
+  /**
+   * The address or key to display and copy. Null only for a Kontor deposit on
+   * a wallet that exposes no taproot public key: there is then nothing safe to
+   * show (the P2TR address is NOT a substitute), and `hint` says so.
+   */
+  value: string | null;
+}
+
+export interface DepositInfo extends DepositTarget {
   /** Human-readable name of what's being received (e.g. "BTC", "XCP", "NFT"). */
   symbol: string;
-  /** The address type + value to display. */
-  label: string;
-  address: string;
+  /** The sentence shown above the value — the same on web and native. */
+  hint: string;
+}
+
+export const KONTOR_PUBLIC_KEY_LABEL = "Kontor public key";
+
+/** The sentence a deposit modal opens with. */
+export function depositHint(symbol: string, target: DepositTarget): string {
+  if (target.kind === "address") {
+    return (
+      `Send ${symbol} from your exchange or preferred wallet to your ` +
+      `${target.label} address below.`
+    );
+  }
+  if (target.value === null) {
+    return (
+      "This wallet did not share its Taproot public key, so there is no " +
+      "Kontor public key to show. Reconnect the wallet and try again."
+    );
+  }
+  // No checksum on a raw key: the copy button is the safeguard, so say it.
+  return (
+    `${symbol} is sent to a public key, not to a Bitcoin address. Give the ` +
+    "sender the key below, and copy it instead of retyping it: a mistyped " +
+    "key cannot be detected."
+  );
 }
 
 /** One "other holdings" tab: a group of non-headline assets of a single kind. */
@@ -155,21 +199,31 @@ export function emptyGroupNotice(
 }
 
 /**
- * The address to receive an asset on: Kontor assets (KOR token + Kontor NFTs)
- * and ordinals land on Taproot, everything else (BTC, Counterparty tokens) on
- * Segwit.
+ * What to receive an asset on. Kontor assets (KOR token + Kontor NFTs) are
+ * received on the wallet's PUBLIC KEY — its taproot internal x-only key, the
+ * identity Kontor credits — never on the Taproot address, whose tweaked output
+ * key the wallet cannot sign Kontor reveals with. Ordinals land on Taproot,
+ * everything else (BTC, Counterparty tokens, ZELD) on Segwit.
  */
 export function depositTargetFor(
   type: DepositType,
-  addresses: { p2wpkh: string; p2tr?: string },
-): { label: string; address: string } {
-  if (type === "ordinal" || type === "kontor-nft" || type === "kor") {
+  addresses: { p2wpkh: string; p2tr?: string; xOnlyPubkey?: string },
+): DepositTarget {
+  if (type === "kontor-nft" || type === "kor") {
     return {
-      label: "Taproot (P2TR)",
-      address: addresses.p2tr ?? addresses.p2wpkh,
+      kind: "kontor-public-key",
+      label: KONTOR_PUBLIC_KEY_LABEL,
+      value: kontorPublicKeyFromAddresses(addresses),
     };
   }
-  return { label: "Segwit (P2WPKH)", address: addresses.p2wpkh };
+  if (type === "ordinal") {
+    return {
+      kind: "address",
+      label: "Taproot (P2TR)",
+      value: addresses.p2tr ?? addresses.p2wpkh,
+    };
+  }
+  return { kind: "address", label: "Segwit (P2WPKH)", value: addresses.p2wpkh };
 }
 
 /** Short display name for an "other" holding, used in the deposit modal. */
@@ -235,6 +289,11 @@ export interface UseWalletBalancesControllerResult extends WalletTokenSummary {
   usd: string | null;
   /** Wallet addresses (Segwit / Taproot), or null when disconnected. */
   addresses: { p2wpkh: string; p2tr?: string } | null;
+  /**
+   * The key this wallet receives Kontor assets on, for the addresses list.
+   * Null where Kontor isn't configured, or the wallet exposes no taproot key.
+   */
+  kontorPublicKey: string | null;
   /** The non-headline holdings grouped into the Counterparty/Kontor/Ordinals tabs. */
   otherGroups: OtherGroup[];
   /** The currently active "other holdings" tab (user choice, else first non-empty). */
@@ -289,7 +348,7 @@ export function useWalletBalancesController(
     if (!addresses) return;
     const target = depositTargetFor(type, addresses);
     callbacksRef.current?.onDeposit?.({ symbol, depositType: type, asset });
-    setDeposit({ symbol, label: target.label, address: target.address });
+    setDeposit({ ...target, symbol, hint: depositHint(symbol, target) });
   };
   const openDepositForAsset = (asset: AssetOption) =>
     openDeposit(assetDepositLabel(asset), asset.type, asset);
@@ -346,6 +405,10 @@ export function useWalletBalancesController(
 
   const usd = btcSats === null ? null : formatUsd(Number(btcSats), btcUsd);
 
+  const kontorPublicKey = protocols.kontor
+    ? kontorPublicKeyFromAddresses(addresses)
+    : null;
+
   // Single source of truth for the BTC withdraw affordance, shared by both
   // renderers so the enable rule + target can't drift between platforms.
   const canWithdrawBtc = btcSats !== null && btcSats !== 0n;
@@ -358,6 +421,7 @@ export function useWalletBalancesController(
     ...summary,
     usd,
     addresses,
+    kontorPublicKey,
     otherGroups,
     activeGroup,
     activeLabel,

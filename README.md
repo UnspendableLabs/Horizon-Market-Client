@@ -459,6 +459,30 @@ Compose, sign, and broadcast a plain transfer of any supported asset type
 - `send(request, options?)` — prepare + broadcast in one call, returns `{ txid }`
 - Types: `SendRequest` (discriminated on `kind`), `SendResult`, `PreparedSend`; `options.protectedUtxoIds` keeps inscription UTXOs out of BTC funding
 
+**Kontor recipients are public keys, not addresses.** A `kor` / `kontor-nft`
+request has no `toAddress`; it takes `toPublicKey`, the recipient's taproot
+**internal** x-only key as hex (64 chars, or 66 compressed):
+
+```ts
+await client.send({
+  kind: "kor",
+  toPublicKey: "0fa5807b4e6ad4b555ddd3037fe0bf12d9d01f48927a2462f374c77669c7a6a6",
+  amount: "12.5",
+});
+```
+
+Kontor identifies a wallet by that internal key (the one it signs reveals
+with). A `bc1p…` / `tb1p…` address only carries the BIP86-tweaked output key,
+from which the internal key cannot be recovered, so KOR credited to it can be
+neither spent nor used for gas. An address is therefore refused.
+
+- `normalizeKontorRecipientKey(input)` — validates a pasted key and returns it as 64-hex x-only; throws a user-facing message for a Bitcoin address, a wrong length, or a value that is not a curve point
+- `kontorPublicKeyFromAddresses(signer.getAddresses())` — the key a wallet receives Kontor assets on (`null` if the signer exposes no `xOnlyPubkey`); show this on a receive screen, never the P2TR address
+
+The key is raw hex with no checksum: a mistyped character cannot be detected.
+Give users a copy button on the receive side and a paste field on the send
+side. `WalletBalances` and `WithdrawForm` do both.
+
 ### Authentication & Credits (optional)
 
 Wallet sign-in (BIP322) for platform-fee credits. Anonymous use works fine — these

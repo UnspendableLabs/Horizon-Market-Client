@@ -9,6 +9,11 @@ import type { StoredKeystore } from "./keystore.js";
 export interface AddressPair {
   p2wpkh: string;
   p2tr: string;
+  /**
+   * Taproot internal x-only key (hex) — the Kontor public key KOR / Kontor NFTs
+   * are received on. Optional: older keystores did not record it.
+   */
+  xOnlyPubkey?: string;
 }
 
 /** Everything derived from a mnemonic at init time (address maps for both networks). */
@@ -24,7 +29,7 @@ function pairFor(
 ): AddressPair {
   const a = HDSigner.fromMnemonic(mnemonic, { network, ...opts }).getAddresses();
   if (!a.p2tr) throw new CliError("Failed to derive a P2TR address", "DERIVE_FAILED");
-  return { p2wpkh: a.p2wpkh, p2tr: a.p2tr };
+  return { p2wpkh: a.p2wpkh, p2tr: a.p2tr, xOnlyPubkey: a.xOnlyPubkey };
 }
 
 /**
@@ -97,7 +102,11 @@ export async function unlockWallet(
   return {
     mnemonic,
     signer,
-    addresses: { p2wpkh: addrs.p2wpkh, p2tr: addrs.p2tr },
+    addresses: {
+      p2wpkh: addrs.p2wpkh,
+      p2tr: addrs.p2tr,
+      xOnlyPubkey: addrs.xOnlyPubkey,
+    },
     mnemonicOptions: passphrase ? { account, passphrase } : { account },
   };
 }
